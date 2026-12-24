@@ -1,6 +1,8 @@
 <!DOCTYPE html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>SusuBox</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0a7a42">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://js.paystack.co/v1/inline.js"></script>
 <style>
@@ -14,6 +16,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{border:1px solid 
 </style></head><body>
 <h2>📦 SusuBox</h2><p id="msg"></p>
 <button onclick="showNotifs()" style="width:auto">🔔 Notifications <span id="bell"></span></button>
+<button onclick="enablePush()" style="width:auto">📲 Enable Phone Notifications</button>
 <div id="notifs"></div>
 
 <div class="card" id="auth">
@@ -86,6 +89,32 @@ const ADMIN_EMAIL='dakoboah@gmail.com';
 const db=supabase.createClient("https://tezdwxtmeszvfjbmfpnk.supabase.co","sb_publishable_Z0bZyiAoeOyuZH4eB8AOQQ_sJ0Z1Reh");
 let me=null;
 const feeOf=a=>Math.min(a*0.01,50);
+
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js');}
+async function enablePush(){
+ if(!('Notification' in window))return alert('Phone does not support notifications');
+ let perm=await Notification.requestPermission();
+ if(perm=='granted'){
+  let reg=await navigator.serviceWorker.ready;
+  reg.showNotification('📦 SusuBox',{body:'Phone notifications ON 🔔'});
+  alert('✅ Phone notifications ON');
+ }else alert('Notifications blocked. Allow in browser settings');
+}
+let lastNotifId=0;
+async function checkNewNotifs(){
+ if(!me||!('Notification' in window)||Notification.permission!='granted')return;
+ let {data}=await db.from('notifications').select().or(`phone.eq.${me.phone},code.eq.${me.code}`).eq('is_read',false).order('id',{ascending:false}).limit(1);
+ if(data&&data.length&&data[0].id>lastNotifId){
+  if(lastNotifId!=0){
+   let reg=await navigator.serviceWorker.ready;
+   reg.showNotification('📦 SusuBox',{body:data[0].message});
+  }
+  lastNotifId=data[0].id;
+  loadBell();
+ }
+}
+setInterval(checkNewNotifs,15000);
+
 function showRole(r){chooseRole.style.display='none';collectorBox.style.display=r=='collector'?'block':'none';contributorBox.style.display=r=='contributor'?'block':'none';loginBox.style.display=r=='login'?'block':'none';}
 function back(){chooseRole.style.display='block';collectorBox.style.display='none';contributorBox.style.display='none';loginBox.style.display='none';}
 async function notify(phone,code,message){await db.from('notifications').insert([{phone,code,message}]);}
@@ -129,7 +158,7 @@ async function login(){
  else return alert('Account not found. Sign up first');
  app.style.display='block';payBox.style.display=me.type=='person'?'block':'none';
  who.textContent=me.type=='collector'?'Collector: '+me.name+' | Code: '+me.code+' | '+me.payout_type+' '+me.payout_provider+' '+me.payout_number:me.name+' | Code: '+me.code;
- render();loadBell();
+ render();loadBell();checkNewNotifs();
 }
 async function forgot(){if(!loginEmail.value)return alert('Enter your email first');let {error}=await db.auth.resetPasswordForEmail(loginEmail.value,{redirectTo:'https://markoragh.github.io/susubox/'});if(error)return alert(error.message);alert('✅ Password reset link sent to your email');}
 if(location.hash.includes('type=recovery')){setTimeout(async()=>{let newPass=prompt('Enter new password');if(newPass){let {error}=await db.auth.updateUser({password:newPass});alert(error?error.message:'✅ Password changed. Login again');location.hash='';}},1000);}
