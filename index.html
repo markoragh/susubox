@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SusuBox</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://js.paystack.co/v1/inline.js"></script>
+<style>
+body{font-family:Arial;background:#f4f6f8;margin:0;padding:15px}
+.card{background:#fff;padding:15px;border-radius:12px;margin:10px 0}
+input,select,button{width:100%;padding:12px;margin:6px 0;border-radius:8px;border:1px solid #ccc;box-sizing:border-box}
+button{background:#0a7a42;color:#fff;border:0;font-weight:bold}
+table{width:100%;border-collapse:collapse;font-size:13px}
+td,th{border:1px solid #ddd;padding:6px}.me{background:#fff3a0}
+#lang{position:fixed;right:10px;bottom:10px;width:auto;background:#111}
+</style></head><body>
+<h2>📦 SusuBox</h2><p id="msg"></p>
+<button onclick="showNotifs()" style="width:auto">🔔 Notifications <span id="bell"></span></button>
+<div id="notifs"></div>
+
+<div class="card" id="auth">
+<h3>Collector Sign Up</h3>
+<input id="cname" placeholder="Collector name"><input id="cphone" placeholder="Phone">
+<select id="payoutType" onchange="changePayout()">
+<option value="MoMo">Receive by MoMo</option><option value="Bank">Receive by Bank</option>
+</select>
+<select id="payoutProvider"><option>MTN</option><option>Telecel</option><option>AT</option></select>
+<input id="payoutNumber" placeholder="MoMo number">
+<input id="accountName" placeholder="Account name">
+<button onclick="makeCollector()">Create Collector + Get Code</button>
+<hr>
+<h3>Contributor Sign Up</h3>
+<input id="name" placeholder="Your name"><input id="phone" placeholder="Phone">
+<input id="code" placeholder="Collector code e.g. SUSU-4821">
+<select id="plan"><option>Daily</option><option>Weekly</option><option>Monthly</option></select>
+<input id="amt" type="number" placeholder="Your amount GH₵ e.g. 20">
+<input id="target" type="number" placeholder="Full target GH₵ e.g. 600">
+<button onclick="join()">Join SusuBox</button>
+<hr>
+<h3>Login</h3><input id="loginPhone" placeholder="Your phone">
+<button onclick="login()">Login</button>
+</div>
+
+<div class="card" id="app" style="display:none">
+<h3 id="who"></h3><p id="peopleCount"></p><div id="summary"></div>
+<div id="payBox">
+<h4>Pay Susu</h4>
+<input id="pamt" type="number" placeholder="Amount GH₵">
+<button onclick="pay()">Pay Now by MoMo / Bank</button>
+<hr>
+<h4>Or Upload Proof 📸</h4>
+<select id="method"><option>MoMo</option><option>Bank</option></select>
+<input id="ref" placeholder="Transaction ID / Reference">
+<input id="proof" type="file" accept="image/*">
+<button onclick="uploadProof()">Submit Proof</button>
+</div>
+<h4>Payment Table — everybody sees, contributors cannot edit</h4>
+<div style="overflow:auto"><table id="tbl"></table></div>
+<button onclick="location.reload()">Logout</button>
+</div>
+<button id="lang" onclick="speak()">🔊 English / Twi</button>
+
+<script>
+const db=supabase.createClient("https://tezdwxtmeszvfjbmfpnk.supabase.co","sb_publishable_Z0bZyiAoeOyuZH4eB8AOQQ_sJ0Z1Reh");
+let me=null;
+const feeOf=a=>Math.min(a*0.01,50);
+
+async function notify(phone,code,message){
+ await db.from('notifications').insert([{phone,code,message}]);
+}
+async function loadBell(){
+ if(!me)return;
+ let {data}=await db.from('notifications').select().or(`phone.eq.${me.phone},code.eq.${me.code}`).eq('is_read',false);
+ bell.textContent=data&&data.length?'('+data.length+')':'';
+}
+async function showNotifs(){
+ if(!me)return alert('Login first');
+ let {data}=await db.from('notifications').select().or(`phone.eq.${me.phone},code.eq.${me.code}`).order('id',{ascending:false}).limit(20);
+ notifs.innerHTML='<div class="card"><b>🔔 Notifications</b><br>'+(data&&data.length?data.map(n=>'• '+n.message).join('<br>'):'No notifications')+'</div>';
+ await db.from('notifications').update({is_read:true}).or(`phone.eq.${me.phone},code.eq.${me.code}`);
+ bell.textContent='';
+}
+function changePayout(){
+ if(payoutType.value=='Bank'){
+  payoutProvider.innerHTML='<option>GCB Bank</option><option>Stanbic</option><option>Ecobank</option><option>Absa</option><option>CalBank</option><option>Fidelity</option><option>Other Bank</option>';
+  payoutNumber.placeholder='Bank account number';
+ }else{
+  payoutProvider.innerHTML='<option>MTN</option><option>Telecel</option><option>AT</option>';
+  payoutNumber.placeholder='MoMo number';
+ }
+}
+async function makeCollector(){
+ if(!cname.value||!cphone.value||!payoutNumber.value||!accountName.value)return alert('Fill all collector fields');
+ let myCode='SUSU-'+Math.floor(1000+Math.random()*9000);
+ let {error}=await db.from('collectors').insert([{name:cname.value,phone:cphone.value,code:myCode,payout_type:payoutType.value,payout_provider:payoutProvider.value,payout_number:payoutNumber.value,account_name:accountName.value}]);
+ if(error)return alert('Error: '+error.message);
+ await notify(cphone.value,myCode,'✅ Welcome collector! Your code is '+myCode);
+ msg.innerHTML='✅ Collector created! Your code: <b>'+myCode+'</b><br>Give it to contributors. Login with your phone.';
+}
+async function join(){
+ let myCode=code.value.trim().toUpperCase();
+ let {data:col}=await db.from('collectors').select().eq('code',myCode);
+ if(!col||!col.length)return alert('Wrong collector code');
+ let {error}=await db.from('contributors').insert([{name:name.value,phone:phone.value,code:myCode,plan:plan.value,amount:+amt.value,target:+target.value}]);
+ if(error)return alert('Error: '+error.message);
+ await notify(col[0].phone,myCode,'✅ '+name.value+' joined your SusuBox');
+ await notify(phone.value,myCode,'✅ Welcome '+name.value+'! You joined '+col[0].name);
+ alert('Joined! Now login with your phone');
+}
+async function login(){
+ let {data:col}=await db.from('collectors').select().eq('phone',loginPhone.value);
+ let {data:per}=await db.from('contributors').select().eq('phone',loginPhone.value);
+ if(col&&col.length)me={type:'collector',...col[0]};
+ else if(per&&per.length)me={type:'person',...per[0]};
+ else return alert('Phone not found. Sign up first');
+ auth.style.display='none';app.style.display='block';
+ payBox.style.display=me.type=='person'?'block':'none';
+ who.textContent=me.type=='collector'?'Collector: '+me.name+' | Code: '+me.code+' | '+me.payout_type+' '+me.payout_provider+' '+me.payout_number:me.name+' | Code: '+me.code;
+ render();loadBell();
+}
+async function render(){
+ let {data:list}=await db.from('contributors').select().eq('code',me.code);
+ let {data:pays}=await db.from('payments').select().eq('status','Pending');
+ let totalReceived=list.reduce((s,p)=>s + +p.paid,0);
+ let waiting=list.filter(p=>p.paid>=p.target&&!p.collected);
+ let totalOwed=waiting.reduce((s,p)=>s+(+p.paid-feeOf(p.paid)),0);
+ let totalFee=waiting.reduce((s,p)=>s+feeOf(p.paid),0);
+ peopleCount.textContent='Total people: '+list.length;
+ summary.innerHTML=me.type=='collector'?`<div class="card"><b>💰 Collector Dashboard</b><br>Total received: <b>GH₵${totalReceived}</b><br>Total owed now: <b style="color:red">GH₵${totalOwed}</b><br>People full waiting: <b>${waiting.length}</b><br>SusuBox fee owing: <b>GH₵${totalFee}</b></div>`:'';
+ let h='<tr><th>Name</th><th>Plan</th><th>Paid</th><th>Full?</th><th>Collector Owes</th><th>Commission</th><th>Collected?</th><th>Payment</th><th>Action</th></tr>';
+ list.forEach(p=>{
+  let pend=pays.find(x=>x.phone==p.phone);
+  let owes=p.paid>=p.target&&!p.collected?'GH₵'+(p.paid-feeOf(p.paid)):'GH₵'+p.paid+' saved';
+  h+=`<tr class="${p.phone==me.phone?'me':''}"><td>${p.name}</td><td>${p.plan} GH₵${p.amount}</td><td>GH₵${p.paid}/${p.target}</td><td>${p.paid>=p.target?'✅ FULL':'❌'}</td><td><b>${owes}</b></td><td>${p.commission?'ON':'OFF'}</td><td>${p.collected?'✅ '+p.collected:'❌'}</td><td>${pend?'⏳ GH₵'+pend.amount+' '+pend.method:'-'}</td><td>`;
+  if(me.type=='collector'){
+   if(pend)h+=`<button onclick="confirmPay('${p.phone}')">✅ Confirm</button>`;
+   h+=`<button onclick="collect('${p.phone}',${p.paid},${p.target})">Collected</button><button onclick="toggleCom('${p.phone}',${p.commission})">Commission ${p.commission?'ON':'OFF'}</button>`;
+  }else h+='View only';
+  h+='</td></tr>';
+ });
+ tbl.innerHTML=h;loadBell();
+}
+function pay(){
+ if(!pamt.value)return alert('Enter amount');
+ PaystackPop.setup({
+  key:'pk_test_751c3f24e1d5f61d4ba1e7fe262570e185a30fce',
+  email:me.phone+'@susubox.gh',amount:+pamt.value*100,currency:'GHS',
+  channels:['mobile_money','card','bank'],
+  callback:r=>savePay(r.reference,'Paystack'),
+  onClose:()=>alert('Payment cancelled')
+ }).openIframe();
+}
+async function savePay(reference,methodName){
+ let {error}=await db.from('payments').insert([{phone:me.phone,amount:+pamt.value,method:methodName,reference:reference,status:'Pending'}]);
+ if(error)return alert('Error: '+error.message);
+ await notify('',me.code,'⏳ '+me.name+' paid GH₵'+pamt.value+' — waiting confirm');
+ alert('⏳ Payment submitted. Waiting collector confirm');render();
+}
+async function uploadProof(){
+ if(!pamt.value)return alert('Enter amount at top');
+ if(!proof.files[0])return alert('Upload proof photo');
+ let {error}=await db.from('payments').insert([{phone:me.phone,amount:+pamt.value,method:method.value,reference:ref.value,status:'Pending'}]);
+ if(error)return alert('Error: '+error.message);
+ await notify('',me.code,'⏳ '+me.name+' uploaded proof GH₵'+pamt.value+' '+method.value+' — waiting confirm');
+ alert('⏳ Proof submitted. Waiting collector confirm');render();
+}
+async function confirmPay(phone){
+ let {data:pays}=await db.from('payments').select().eq('phone',phone).eq('status','Pending');
+ if(!pays.length)return;
+ let pay=pays[0];
+ let {data:per}=await db.from('contributors').select().eq('phone',phone);
+ let newPaid=+per[0].paid + +pay.amount;
+ await db.from('payments').update({status:'Confirmed'}).eq('id',pay.id);
+ await db.from('contributors').update({paid:newPaid}).eq('phone',phone);
+ await notify(phone,per[0].code,'✅ Payment confirmed GH₵'+pay.amount+'. Balance GH₵'+newPaid+'/'+per[0].target);
+ if(newPaid>=per[0].target)await notify('',per[0].code,'🎉 '+per[0].name+' is FULL! Collector owes GH₵'+(newPaid-feeOf(newPaid)));
+ render();
+}
+async function toggleCom(phone,current){
+ await db.from('contributors').update({commission:!current}).eq('phone',phone);
+ await notify(phone,me.code,'Commission turned '+(!current?'ON':'OFF'));
+ render();
+}
+function collect(phone,paid,target){
+ if(paid<target)return alert('Not full yet');
+ let fee=feeOf(paid),gets=paid-fee;
+ if(!confirm(`Payout GH₵${paid}\nSusuBox fee 1% max GH₵50: GH₵${fee}\nContributor gets: GH₵${gets}\n\nPay fee now to unlock Collected?`)){
+  notify('',me.code,'⚠️ Fee owing GH₵'+fee+' for '+phone);
+  return alert('⚠️ Fee owing GH₵'+fee+' — cannot mark collected');
+ }
+ PaystackPop.setup({
+  key:'pk_test_751c3f24e1d5f61d4ba1e7fe262570e185a30fce',
+  email:phone+'@susubox.gh',amount:fee*100,currency:'GHS',
+  channels:['mobile_money','card','bank'],
+  callback:async r=>{
+   await db.from('contributors').update({collected:new Date().toLocaleDateString()+' Fee GH₵'+fee+' Got GH₵'+gets+' Ref '+r.reference}).eq('phone',phone);
+   await notify(phone,me.code,'💰 Collected GH₵'+gets+'. Fee GH₵'+fee+' paid');
+   alert('✅ Fee paid. Marked collected');render();
+  },
+  onClose:()=>alert('⚠️ Fee not paid — not collected')
+ }).openIframe();
+}
+function speak(){speechSynthesis.speak(new SpeechSynthesisUtterance('Welcome to SusuBox. Collector sign up first, get code, give to contributors.'))}
+</script></body></html>
