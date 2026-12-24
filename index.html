@@ -271,4 +271,52 @@ function collect(phone,paid,target){
  PaystackPop.setup({key:'pk_test_751c3f24e1d5f61d4ba1e7fe262570e185a30fce',email:phone+'@susubox.gh',amount:fee*100,currency:'GHS',channels:['mobile_money','card','bank'],callback:async r=>{await db.from('contributors').update({collected:new Date().toLocaleDateString()+' Got GH₵'+gets}).eq('phone',phone);await notify(phone,me.code,'💰 Collected GH₵'+gets);render();},onClose:()=>alert('Fee not paid')}).openIframe();
 }
 function speak(){speechSynthesis.speak(new SpeechSynthesisUtterance('Are you a collector or contributor?'))}
+let myGroups=[];
+async function loadMyGroups(){if(!me||me.type!='person')return;let{data}=await sb.from('contributors').select('*').eq('email',me.email);myGroups=data||[me];addGroupBar();}
+function addGroupBar(){if(!me||me.type!='person')return;let old=document.getElementById('groupBar');if(old)old.remove();
+let bar=document.createElement('div');bar.id='groupBar';
+bar.style.cssText='position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;box-shadow:0 -2px 10px #0003;z-index:9999;display:flex;gap:8px';
+bar.innerHTML='<select id="groupSel" style="flex:1;padding:12px;border-radius:10px" onchange="switchGroup(this.value)">'+myGroups.map((g,i)=>'<option value="'+i+'" '+(g.code==me.code?'selected':'')+'>'+g.code+'</option>').join('')+'</select><button style="flex:1;background:#0a7a42;color:#fff;border:0;border-radius:10px;font-weight:bold" onclick="joinAnother()">➕ Join Another Group</button>';
+document.body.appendChild(bar);}
+function switchGroup(i){me=Object.assign({type:'person'},myGroups[i]);render();addGroupBar();}
+async function joinAnother(){let code=prompt('Enter new group code');if(!code)return;code=code.trim().toUpperCase();
+if(myGroups.some(g=>g.code==code)){alert('You already joined this group');return;}
+let{data:g}=await sb.from('groups').select('*').eq('code',code).maybeSingle();
+if(!g){alert('Group code not found');return;}
+let plan=+prompt('Daily amount GH₵',me.plan||10);if(!plan)return;
+let row=Object.assign({},me);delete row.id;delete row.type;delete row.created_at;
+row.code=code;row.plan=plan;if('target'in row)row.target=plan*31;if('paid'in row)row.paid=0;
+let{error}=await sb.from('contributors').insert(row);
+if(error){alert(error.message);return;}
+alert('✅ Joined '+code);await loadMyGroups();let i=myGroups.findIndex(x=>x.code==code);if(i>=0)switchGroup(i);}
+let _oldRender=render;render=function(){_oldRender();setTimeout(loadMyGroups,300);};
+async function loadMyGroups(){if(!me||!me.email)return;
+let a=await sb.from('contributors').select('*').eq('email',me.email);
+let b=await sb.from('collectors').select('*').eq('email',me.email);
+myGroups=[...(a.data||[]).map(x=>Object.assign({_type:'person'},x)),...(b.data||[]).map(x=>Object.assign({_type:'collector'},x))];
+if(!myGroups.length)myGroups=[Object.assign({_type:me.type},me)];
+addGroupBar();}
+function addGroupBar(){if(!me||!me.email)return;let old=document.getElementById('groupBar');if(old)old.remove();
+let bar=document.createElement('div');bar.id='groupBar';
+bar.style.cssText='position:fixed;bottom:0;left:0;right:0;background:#fff;padding:10px;box-shadow:0 -2px 10px #0003;z-index:9999;display:flex;gap:6px';
+bar.innerHTML='<select style="flex:2;padding:12px;border-radius:10px" onchange="switchGroup(this.value)">'+myGroups.map((g,i)=>'<option value="'+i+'" '+(g.code==me.code&&g._type==me.type?'selected':'')+'>'+(g._type=='collector'?'👑 ':'👤 ')+g.code+'</option>').join('')+'</select>'+
+'<button style="flex:1;background:#0a7a42;color:#fff;border:0;border-radius:10px;font-weight:bold" onclick="joinAnother()">➕ Join</button>'+
+'<button style="flex:1;background:#7a3b0a;color:#fff;border:0;border-radius:10px;font-weight:bold" onclick="createAnotherGroup()">➕ Create</button>';
+document.body.appendChild(bar);document.body.style.paddingBottom='80px';}
+function switchGroup(i){let g=myGroups[i];me=Object.assign({type:g._type},g);delete me._type;render();addGroupBar();}
+async function createAnotherGroup(){
+let code='SUSU-'+Math.floor(1000+Math.random()*9000);
+let gname=prompt('New group name');if(!gname)return;
+let{data:oldG}=await sb.from('groups').select('*').eq('code',me.code).maybeSingle();
+if(oldG){let grow=Object.assign({},oldG);delete grow.id;delete grow.created_at;grow.code=code;
+['name','group_name','groupname','title'].forEach(k=>{if(k in grow)grow[k]=gname;});
+let e1=await sb.from('groups').insert(grow);if(e1.error){alert(e1.error.message);return;}}
+else{let e1=await sb.from('groups').insert({code:code,name:gname});if(e1.error){alert(e1.error.message);return;}}
+let{data:oldC}=await sb.from('collectors').select('*').eq('email',me.email).limit(1).maybeSingle();
+let crow=oldC?Object.assign({},oldC):{name:me.name,phone:me.phone,email:me.email};
+delete crow.id;delete crow.created_at;delete crow._type;crow.code=code;
+['group_name','groupname','title'].forEach(k=>{if(k in crow)crow[k]=gname;});
+let e2=await sb.from('collectors').insert(crow);if(e2.error){alert(e2.error.message);return;}
+alert('✅ Created '+code+'\nShare this code with contributors');
+await loadMyGroups();let i=myGroups.findIndex(x=>x.code==code&&x._type=='collector');if(i>=0)switchGroup(i);}
 </script></body></html>
