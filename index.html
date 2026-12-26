@@ -319,4 +319,64 @@ delete crow.id;delete crow.created_at;delete crow._type;crow.code=code;
 let e2=await sb.from('collectors').insert(crow);if(e2.error){alert(e2.error.message);return;}
 alert('✅ Created '+code+'\nShare this code with contributors');
 await loadMyGroups();let i=myGroups.findIndex(x=>x.code==code&&x._type=='collector');if(i>=0)switchGroup(i);}
+function makeTablesEditable(){
+ if(!me||me.type!='collector')return;
+ document.querySelectorAll('table').forEach(t=>{
+  let heads=[...t.querySelectorAll('th')].map(x=>x.innerText.trim().toLowerCase());
+  t.querySelectorAll('td').forEach(td=>{
+   if(td.dataset.editable)return; td.dataset.editable=1;
+   td.contentEditable=true; td.style.outline='1px dashed #0a7a42'; td.style.minWidth='45px';
+   td.addEventListener('focus',()=>{td.dataset.old=td.innerText.trim();
+     td.parentElement.dataset.rowOld=[...td.parentElement.cells].map(c=>c.innerText.trim()).join('|');});
+   td.addEventListener('blur',async()=>{
+    let val=td.innerText.trim(); if(val==td.dataset.old)return;
+    let row=td.parentElement, col=td.cellIndex, head=heads[col]||'';
+    let oldCells=(row.dataset.rowOld||'').split('|');
+    let name=oldCells[0];
+    let{data:person}=await sb.from('contributors').select('*').eq('code',me.code).eq('name',name).maybeSingle();
+    if(!person){alert('Contributor not found: '+name);render();return;}
+
+    if(/^\d{1,2}$/.test(head)){ /* daily payment cell 1-31 */
+      let day=+head, amt=parseFloat(val)||0;
+      let{data:pays}=await sb.from('payments').select('*').eq('code',me.code);
+      pays=pays||[];
+      let match=pays.find(p=>(p.phone==person.phone||p.name==person.name||p.contributor_id==person.id)&&
+        (p.day==day||(p.date&&new Date(p.date).getDate()==day)));
+      if(match&&match.id){
+        let upd={}; if('amount'in match)upd.amount=amt; if('amt'in match)upd.amt=amt;
+        let{error}=await sb.from('payments').update(upd).eq('id',match.id);
+        if(error)alert(error.message);
+      }else if(amt>0){
+        let sample=pays[0], rec=sample?Object.assign({},sample):{};
+        delete rec.id; delete rec.created_at;
+        rec.code=me.code;
+        if('phone'in rec||!sample)rec.phone=person.phone;
+        if('name'in rec||!sample)rec.name=person.name;
+        if('email'in rec)rec.email=person.email;
+        if('contributor_id'in rec)rec.contributor_id=person.id;
+        if('day'in rec||!sample)rec.day=day;
+        if('date'in rec){let d=new Date();rec.date=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(day).padStart(2,'0');}
+        if('amount'in rec||!sample)rec.amount=amt;
+        if('amt'in rec)rec.amt=amt;
+        if('status'in rec)rec.status='approved';
+        let{error}=await sb.from('payments').insert(rec);
+        if(error)alert(error.message);
+      }
+    }else{ /* members table cell */
+      let map={name:'name',phone:'phone',plan:'plan',daily:'plan',amount:'plan',target:'target',paid:'paid',email:'email'};
+      let field=Object.keys(map).find(k=>head.includes(k));
+      if(!field){render();return;}
+      let f=map[field], upd={}; upd[f]=['plan','target','paid'].includes(f)?(parseFloat(val)||0):val;
+      let{error}=await sb.from('contributors').update(upd).eq('id',person.id);
+      if(error)alert(error.message);
+    }
+    render();
+   });
+  });
+ });
+}
+setInterval(makeTablesEditable,1000);
+let st=document.createElement('style');
+st.innerHTML='table{border-collapse:collapse}th,td{border:1px solid #999!important;padding:8px}tr:nth-child(even){background:#f2f2f2}';
+document.head.appendChild(st);
 </script></body></html>
